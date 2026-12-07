@@ -1,5 +1,5 @@
 // Caches the app so it opens at a show with no signal. Bump VERSION when you change any file.
-const VERSION = "bbpos-v2";
+const VERSION = "bbpos-v3";
 const FILES = ["./", "index.html", "zxing.min.js", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

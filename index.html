@@ -278,6 +278,8 @@ const NAME_KEYS = ["productName","name","cardName","title","cleanName","product.
 const SET_KEYS  = ["groupName","setName","set","expansion","expansionName","group.name","product.groupName","product.setName"];
 const SETAB_KEYS= ["groupAbbreviation","setCode","setAbbreviation","group.abbreviation","product.groupAbbreviation"];
 const GAME_KEYS = ["game","gameName","categoryName","category","product.game","product.categoryName"];
+// TCGplayer category ids, used when "game" comes back blank
+const CATEGORY_GAMES = { 1:"Magic", 2:"Yu-Gi-Oh!", 3:"Pokemon", 68:"One Piece", 71:"Lorcana" };
 let rawSample = null;
 function flatten(products){
   const rows = [];
@@ -288,9 +290,10 @@ function flatten(products){
       rows.push({
         k: s.stockItemId,                 // unique key
         inventoryId: p.inventoryId, stockItemId: s.stockItemId, skuId: s.skuId,
-        name: String(pick(s, NAME_KEYS) || pick(p, NAME_KEYS) || "Unknown"),
+        name: String(pick(s, NAME_KEYS) || pick(p, NAME_KEYS) || ((isSandbox() ? "Sandbox card " : "Card ") + (p.productId ?? ""))),
+        number: String(p.number || ""),
         set: String(pick(p, SET_KEYS)), setAbbr: String(pick(p, SETAB_KEYS)),
-        game: String(pick(p, GAME_KEYS) || "Other"), qty: s.quantity, price: Number(s.price) || 0,
+        game: String(pick(p, GAME_KEYS) || CATEGORY_GAMES[p.categoryId] || "Other"), qty: s.quantity, price: Number(s.price) || 0,
         cond: s.condition || "", print: s.printing || "", lang: s.language || "", bin: s.remark || "",
         codes: [s.skuId, p.upc, ...(Array.isArray(p.upcs)?p.upcs:[]), s.certNumber, s.cert, s.certNo]
                  .filter(v=>v!==undefined && v!==null && v!=="").map(normCode)
@@ -351,14 +354,14 @@ function renderResults(){
   let rows = INV.filter(r => game==="All" || r.game===game);
   if(codeFilter){ rows = INV.filter(r => (r.codes||[]).includes(codeFilter)); }
   else if(terms.length){
-    rows = rows.filter(r => { const hay = (r.name+" "+r.set+" "+r.setAbbr+" "+r.bin+" "+r.cond+" "+r.print+" "+(r.codes||[]).join(" ")).toLowerCase(); return terms.every(t=>hay.includes(t)); });
+    rows = rows.filter(r => { const hay = (r.name+" "+(r.number||"")+" "+r.set+" "+r.setAbbr+" "+r.bin+" "+r.cond+" "+r.print+" "+(r.codes||[]).join(" ")).toLowerCase(); return terms.every(t=>hay.includes(t)); });
   } else rows = rows.slice().sort((a,b)=>b.price-a.price);
   const shown = rows.slice(0,60);
   box.innerHTML = shown.map(r=>{
     const left = r.qty - inCart(r.k);
     return `<div class="item">
       <div class="info"><div class="name">${esc(r.name)}</div>
-      <div class="meta">${esc(r.setAbbr||r.set)} · ${esc(r.cond)}${r.print && r.print!=="Normal" ? " · "+esc(r.print):""}${r.bin? " · 📦 "+esc(r.bin):""} · ${left} left</div></div>
+      <div class="meta">${esc(r.setAbbr||r.set)}${r.number ? " #"+esc(r.number) : ""} · ${esc(r.cond)}${r.print && r.print!=="Normal" ? " · "+esc(r.print):""}${r.bin? " · 📦 "+esc(r.bin):""} · ${left} left</div></div>
       <div class="price">${money(r.price)}</div>
       <button class="add" data-k="${esc(r.k)}" ${left<=0?"disabled":""}>+</button></div>`;
   }).join("") + (rows.length>60 ? `<p class="muted" style="text-align:center">${rows.length-60} more. Keep typing to narrow it down.</p>` : "") + (!rows.length ? `<div class="empty">No matches</div>` : "");
