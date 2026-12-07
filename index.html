@@ -245,10 +245,8 @@
       <p class="muted">Use this after you reprint labels: it takes today's SortSwift prices as the new sticker prices.</p>
     </div>
     <div class="card">
-      <h3>Deals</h3>
-      <div class="row"><label style="margin:0;flex:1">Buy 2 get 1 free on cards under…</label><input id="b2g1Under" type="number" step="0.01" inputmode="decimal" style="width:90px" placeholder="3.00"></div>
-      <p class="muted">Cheapest card in each group of 3 eligible cards is free. Set to 0 to turn off.</p>
-      <label>Quick items (one per line: name | price)</label>
+      <h3>Quick items</h3>
+      <label>One per line: name | price</label>
       <textarea id="quickCfg" rows="4" placeholder="Pokemon Starter Collection | 10&#10;MTG Starter Kit | 10"></textarea>
     </div>
     <div class="card">
@@ -300,7 +298,7 @@ const LS = { settings:"bbpos.settings", inv:"bbpos.inv", invAt:"bbpos.invAt", ca
 function load(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch{ return d; } }
 function save(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ toast("Storage full: "+e.message); return false; } }
 
-const defaults = { apiKey:"", proxyUrl:"", cashtag:"", venmo:"", otherPay:"PayPal, Zelle", b2g1Under:3, quickCfg:"Pokemon Starter Collection | 10\nMTG Starter Kit | 10" };
+const defaults = { apiKey:"", proxyUrl:"", cashtag:"", venmo:"", otherPay:"PayPal, Zelle", quickCfg:"Pokemon Starter Collection | 10\nMTG Starter Kit | 10" };
 let S = Object.assign({}, defaults, load(LS.settings, {}));
 let INV = load(LS.inv, []);          // flat rows
 let cart = load(LS.cart, { lines:[], discVal:"", discType:"pct", roundDown:false });
@@ -478,17 +476,12 @@ function persistCart(){ save(LS.cart, cart); renderCart(); renderResults(); }
 
 /* Deal math: buy 2 get 1 on unit prices strictly under threshold (inventory singles only).
    Expand units, sort by price desc, every 3rd unit (the cheapest of each group of 3) is free. */
-function computeTotals(c, b2g1Under){
+function computeTotals(c){
   const units = [];
   c.lines.forEach((l,i)=>{ for(let n=0;n<l.qty;n++) units.push({i, price:r2(l.price)}); });
   const subtotal = r2(units.reduce((a,u)=>a+u.price,0));
   const lineDisc = c.lines.map(()=>0);
-  let dealDisc = 0;
-  if(b2g1Under > 0){
-    const elig = units.filter(u => c.lines[u.i].type==="inv" && u.price < b2g1Under).sort((a,b)=>b.price-a.price);
-    for(let n=2;n<elig.length;n+=3){ dealDisc += elig[n].price; lineDisc[elig[n].i] += elig[n].price; }
-  }
-  dealDisc = r2(dealDisc);
+  const dealDisc = 0;   // deals removed; kept at 0 so old sales and the sheet stay compatible
   const afterDeal = r2(subtotal - dealDisc);
   const dv = parseFloat(c.discVal) || 0;
   let extra;
@@ -515,7 +508,7 @@ function computeTotals(c, b2g1Under){
 }
 
 function renderCart(){
-  const t = computeTotals(cart, Number(S.b2g1Under)||0);
+  const t = computeTotals(cart);
   const box = $("#cartList");
   box.innerHTML = cart.lines.length ? cart.lines.map((l,i)=>`
     <div class="item">
@@ -530,7 +523,6 @@ function renderCart(){
   if(document.activeElement !== $("#cartOffer")) $("#cartOffer").value = cart.discType==="total" ? cart.discVal : "";
   $("#totals").innerHTML = `
     <div class="tot"><span>Subtotal</span><span>${money(t.subtotal)}</span></div>
-    ${t.dealDisc ? `<div class="tot"><span>Buy 2 get 1</span><span>−${money(t.dealDisc)}</span></div>`:""}
     ${t.extra>0 ? `<div class="tot"><span>${cart.discType==="total" ? "Price paid adjustment" : "Discount"} (${Math.round(t.extra/(t.subtotal-t.dealDisc)*100)}%)</span><span>−${money(t.extra)}</span></div>`:""}
     ${t.extra<0 ? `<div class="tot"><span>Paid over list</span><span>+${money(-t.extra)}</span></div>`:""}
     <div class="tot big"><span>Total</span><span>${money(t.total)}</span></div>`;
@@ -548,7 +540,7 @@ function payMethods(){
   return m;
 }
 function payHeader(){
-  const t = computeTotals(cart, Number(S.b2g1Under)||0);
+  const t = computeTotals(cart);
   $("#payTotal").textContent = money(t.total);
   const diff = r2(t.total - t.subtotal);
   $("#paySub").textContent = `${t.count} item${t.count===1?"":"s"}${diff ? ` · list ${money(t.subtotal)} (${diff<0?"−":"+"}${money(Math.abs(diff))})` : ""}`;
@@ -569,7 +561,7 @@ function openPay(){
 function pickMethod(m){
   payMethod = m;
   document.querySelectorAll("#payMethods button").forEach(b=>b.classList.toggle("on", b.dataset.m===m));
-  const t = computeTotals(cart, Number(S.b2g1Under)||0);
+  const t = computeTotals(cart);
   const prevTend = ($("#tendered")||{}).value || "";
   let html = "";
   if(m==="Cash"){
@@ -607,7 +599,7 @@ function newOrderId(){
 }
 function completeSale(){
   if(!payMethod) return;
-  const t = computeTotals(cart, Number(S.b2g1Under)||0);
+  const t = computeTotals(cart);
   const tendered = parseFloat(($("#tendered")||{}).value);
   if(payMethod==="Cash" && !isNaN(tendered) && tendered < t.total) return toast("Cash is short");
   const lines = cart.lines.map((l,i)=>({ ...l, net: t.finalNet[i], unitNet: l.qty ? r2(t.finalNet[i]/l.qty) : 0 }));
@@ -732,12 +724,11 @@ function exportCsv(){
 }
 
 /* ---------- settings ---------- */
-const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","b2g1Under","quickCfg","sheetUrl","sheetToken"];
+const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","quickCfg","sheetUrl","sheetToken"];
 function fillSettings(){ FIELDS.forEach(f=>{ $("#"+f).value = S[f] ?? ""; }); $("#priceLockOn").checked = S.priceLock !== false; renderLockStatus(); }
 function saveSettings(){
   FIELDS.forEach(f=>{ S[f] = $("#"+f).value.trim(); });
   S.priceLock = $("#priceLockOn").checked;
-  S.b2g1Under = parseFloat(S.b2g1Under) || 0;
   if(S.cashtag && !S.cashtag.startsWith("$")) S.cashtag = "$"+S.cashtag;
   if(S.venmo && !S.venmo.startsWith("@")) S.venmo = "@"+S.venmo;
   save(LS.settings, S); fillSettings(); refreshPills(); renderQuick(); renderCart(); toast("Saved");
