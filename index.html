@@ -163,6 +163,7 @@
         <button class="btn gold" id="loadInv">Load inventory</button>
         <button class="btn alt" id="checkFormat">Check API format</button>
         <button class="btn alt" id="resetSandbox">Reset sandbox</button>
+        <button class="btn alt" id="showRaw">Show raw card data</button>
       </div>
       <p id="invStatus" class="muted" style="margin-top:10px"></p>
       <pre id="apiOut" hidden></pre>
@@ -265,16 +266,31 @@ async function api(url, opts={}){
 }
 
 /* ---------- inventory ---------- */
+// SortSwift's field names vary (and the sandbox may differ from live), so try several
+function pick(o, keys){
+  for(const k of keys){
+    const v = k.split(".").reduce((x,part)=> x==null ? undefined : x[part], o);
+    if(v!==undefined && v!==null && String(v).trim()!=="") return typeof v==="object" ? (v.name||v.title||"") : v;
+  }
+  return "";
+}
+const NAME_KEYS = ["productName","name","cardName","title","cleanName","product.name","product.productName","product.cleanName","product","card.name","displayName"];
+const SET_KEYS  = ["groupName","setName","set","expansion","expansionName","group.name","product.groupName","product.setName"];
+const SETAB_KEYS= ["groupAbbreviation","setCode","setAbbreviation","group.abbreviation","product.groupAbbreviation"];
+const GAME_KEYS = ["game","gameName","categoryName","category","product.game","product.categoryName"];
+let rawSample = null;
 function flatten(products){
   const rows = [];
+  rawSample = (products||[])[0] || null;
   for(const p of products || []){
     for(const s of (p.stock || [])){
       if(!(s.quantity > 0)) continue;
       rows.push({
         k: s.stockItemId,                 // unique key
         inventoryId: p.inventoryId, stockItemId: s.stockItemId, skuId: s.skuId,
-        name: p.productName || "Unknown", set: p.groupName || "", setAbbr: p.groupAbbreviation || "",
-        game: p.game || "Other", qty: s.quantity, price: Number(s.price) || 0,
+        name: String(pick(s, NAME_KEYS) || pick(p, NAME_KEYS) || "Unknown"),
+        set: String(pick(p, SET_KEYS)), setAbbr: String(pick(p, SETAB_KEYS)),
+        game: String(pick(p, GAME_KEYS) || "Other"), qty: s.quantity, price: Number(s.price) || 0,
         cond: s.condition || "", print: s.printing || "", lang: s.language || "", bin: s.remark || "",
         codes: [s.skuId, p.upc, ...(Array.isArray(p.upcs)?p.upcs:[]), s.certNumber, s.cert, s.certNo]
                  .filter(v=>v!==undefined && v!==null && v!=="").map(normCode)
@@ -695,6 +711,11 @@ $("#payDone").onclick = completeSale;
 $("#saveSettings").onclick = saveSettings;
 $("#loadInv").onclick = ()=>{ saveSettings(); loadInventory(); };
 $("#checkFormat").onclick = async ()=>{ const o=$("#apiOut"); o.hidden=false; o.textContent="Asking SortSwift…"; try{ o.textContent = JSON.stringify(await api(INBOUND_URL), null, 2); }catch(e){ o.textContent = e.message; } };
+$("#showRaw").onclick = ()=>{ const o=$("#apiOut"); o.hidden=false;
+  if(!rawSample){ o.textContent = "Tap Load inventory first."; return; }
+  const c = JSON.parse(JSON.stringify(rawSample)); // hide nothing sensitive: this is card data only
+  if(Array.isArray(c.stock)) c.stock = c.stock.slice(0,2);
+  o.textContent = JSON.stringify(c, null, 2); };
 $("#resetSandbox").onclick = async ()=>{ if(!isSandbox()) return toast("Only works with a sandbox key"); try{ await api(SANDBOX_RESET_URL,{method:"POST"}); toast("Sandbox reset"); loadInventory(); }catch(e){ toast(e.message); } };
 $("#syncNow").onclick = ()=>{ sales.forEach(s=>{ if(s.status==="failed"){ s.status="queued"; } }); syncQueue(); };
 $("#salesList").addEventListener("click", e=>{ const b=e.target.closest("[data-retry]"); if(!b) return; const s=sales.find(x=>x.id===b.dataset.retry); if(s){ s.status="queued"; s.error=null; save(LS.sales,sales); syncQueue(); } });

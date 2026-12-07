@@ -8,7 +8,7 @@
 // 3. Paste the Worker URL into the POS Settings > Proxy URL.
 // The API key stays on your device; the Worker passes it through and never stores it.
 
-const ALLOWED_ORIGIN = "https://pos.brassandboard.com"; // change to where you host index.html
+const ALLOWED_ORIGIN = "https://beckettr1.github.io"; // the site part only: no repo name, no trailing slash
 const ALLOWED_HOSTS = ["inventory-api.sortswift.com", "api.sortswift.com"];
 
 function cors(origin) {
@@ -24,7 +24,11 @@ function cors(origin) {
 export default {
   async fetch(request) {
     const origin = request.headers.get("Origin") || "";
-    if (origin !== ALLOWED_ORIGIN) return new Response("Forbidden origin", { status: 403 });
+    if (origin !== ALLOWED_ORIGIN) {
+      // readable error instead of a vague "Failed to fetch"
+      return new Response(JSON.stringify({ message: `Forbidden origin ${origin || "(none)"}. Set ALLOWED_ORIGIN in the Worker to this.` }),
+        { status: 403, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": origin || "*", "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Accept", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" } });
+    }
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
 
     const target = new URL(request.url).searchParams.get("u");
