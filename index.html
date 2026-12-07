@@ -173,7 +173,7 @@
   <section id="v-cart" class="view">
     <div id="cartList" class="list"></div>
     <div class="card" style="margin-top:12px">
-      <div class="offer"><label>Customer offer: make the total</label><span style="font-size:20px;font-weight:700">$</span><input id="cartOffer" type="number" step="0.01" inputmode="decimal" placeholder="—"></div>
+      <div class="offer"><label>Amount paid, if different</label><span style="font-size:20px;font-weight:700">$</span><input id="cartOffer" type="number" step="0.01" inputmode="decimal" placeholder="—"></div>
       <div class="row">
         <label style="margin:0;flex:1">Extra discount</label>
         <input id="discVal" type="number" step="0.01" inputmode="decimal" placeholder="0" style="width:90px">
@@ -258,7 +258,7 @@
 <dialog id="payDlg"><div class="dlg">
   <div class="bigtotal" id="payTotal">$0.00</div>
   <p class="muted" style="text-align:center;margin:0 0 10px" id="paySub"></p>
-  <div class="offer"><label>Customer offer? Agreed total</label><span style="font-size:20px;font-weight:700">$</span><input id="payOffer" type="number" step="0.01" inputmode="decimal" placeholder="—"></div>
+  <div class="offer"><label>Amount paid, if different</label><span style="font-size:20px;font-weight:700">$</span><input id="payOffer" type="number" step="0.01" inputmode="decimal" placeholder="—"></div>
   <div class="pay" id="payMethods"></div>
   <div id="payDetail" style="margin-top:12px"></div>
   <label>Customer name (optional)</label>
@@ -460,7 +460,7 @@ function computeTotals(c, b2g1Under){
   const afterDeal = r2(subtotal - dealDisc);
   const dv = parseFloat(c.discVal) || 0;
   let extra;
-  if(c.discType==="total") extra = (c.discVal!=="" && dv>=0 && dv<afterDeal) ? r2(afterDeal - dv) : 0;
+  if(c.discType==="total") extra = (c.discVal!=="" && dv>=0) ? r2(afterDeal - dv) : 0;   // negative = customer paid more
   else if(c.discType==="pct") extra = r2(afterDeal * Math.min(Math.max(dv,0),100)/100);
   else extra = Math.min(Math.max(dv,0), afterDeal);
   let total = r2(afterDeal - extra);
@@ -499,7 +499,8 @@ function renderCart(){
   $("#totals").innerHTML = `
     <div class="tot"><span>Subtotal</span><span>${money(t.subtotal)}</span></div>
     ${t.dealDisc ? `<div class="tot"><span>Buy 2 get 1</span><span>−${money(t.dealDisc)}</span></div>`:""}
-    ${t.extra ? `<div class="tot"><span>${cart.discType==="total" ? "Agreed price discount" : "Discount"} (${Math.round(t.extra/(t.subtotal-t.dealDisc)*100)}%)</span><span>−${money(t.extra)}</span></div>`:""}
+    ${t.extra>0 ? `<div class="tot"><span>${cart.discType==="total" ? "Price paid adjustment" : "Discount"} (${Math.round(t.extra/(t.subtotal-t.dealDisc)*100)}%)</span><span>−${money(t.extra)}</span></div>`:""}
+    ${t.extra<0 ? `<div class="tot"><span>Paid over list</span><span>+${money(-t.extra)}</span></div>`:""}
     <div class="tot big"><span>Total</span><span>${money(t.total)}</span></div>`;
   $("#barCount").textContent = `${t.count} item${t.count===1?"":"s"}`;
   $("#barTotal").textContent = money(t.total);
@@ -517,7 +518,8 @@ function payMethods(){
 function payHeader(){
   const t = computeTotals(cart, Number(S.b2g1Under)||0);
   $("#payTotal").textContent = money(t.total);
-  $("#paySub").textContent = `${t.count} item${t.count===1?"":"s"}${t.dealDisc||t.extra ? " · was "+money(t.subtotal)+", saved "+money(r2(t.dealDisc+t.extra)) : ""}`;
+  const diff = r2(t.total - t.subtotal);
+  $("#paySub").textContent = `${t.count} item${t.count===1?"":"s"}${diff ? ` · list ${money(t.subtotal)} (${diff<0?"−":"+"}${money(Math.abs(diff))})` : ""}`;
 }
 function setOffer(v){
   if(v===""){ if(cart.discType==="total"){ cart.discType="pct"; cart.discVal=""; } }
@@ -536,15 +538,16 @@ function pickMethod(m){
   payMethod = m;
   document.querySelectorAll("#payMethods button").forEach(b=>b.classList.toggle("on", b.dataset.m===m));
   const t = computeTotals(cart, Number(S.b2g1Under)||0);
+  const prevTend = ($("#tendered")||{}).value || "";
   let html = "";
   if(m==="Cash"){
     html = `<label>Cash received</label><input id="tendered" type="number" step="0.01" inputmode="decimal" placeholder="${t.total.toFixed(2)}">
       <div class="row" style="margin-top:6px;flex-wrap:wrap">${[...new Set([Math.ceil(t.total),5,10,20,50,100].filter(v=>v>=t.total))].slice(0,5).map(v=>`<button class="chip" data-tend="${v}">$${v}</button>`).join("")}</div>
-      <div class="bigtotal" id="change" style="font-size:26px"></div>`;
-  } else if(m==="Cash App"){
-    html = `<div class="handle">${esc(S.cashtag || "Set your $cashtag in Settings")}</div><p class="muted" style="text-align:center">Wait until the payment shows on your phone before completing.</p>`;
-  } else if(m==="Venmo"){
-    html = `<div class="handle">${esc(S.venmo || "Set your @handle in Settings")}</div><p class="muted" style="text-align:center">Wait until the payment shows on your phone before completing.</p>`;
+      <div class="bigtotal" id="change" style="font-size:26px"></div>
+      <button class="btn alt" id="takeCash" style="width:100%;margin-top:6px" hidden></button>`;
+  } else if(m==="Cash App" || m==="Venmo"){
+    const handle = m==="Cash App" ? S.cashtag : S.venmo;
+    html = `${handle ? `<div class="handle">${esc(handle)}</div>` : ""}<p class="muted" style="text-align:center">Check the ${esc(m)} payment landed. If they sent a different amount, type it in "Amount paid" above.</p>`;
   } else {
     html = `<p class="muted" style="text-align:center">Confirm the ${esc(m)} payment landed before completing.</p>`;
   }
@@ -552,10 +555,16 @@ function pickMethod(m){
   $("#payDone").disabled = false;
   const tin = $("#tendered");
   if(tin){
+    tin.value = prevTend;
+    const take = $("#takeCash");
     const upd = () => { const v = parseFloat(tin.value); const c = $("#change");
+      take.hidden = true;
       if(isNaN(v)) { c.textContent=""; return; }
       c.textContent = v >= t.total ? "Change: "+money(r2(v - t.total)) : "Short "+money(r2(t.total - v));
-      c.style.color = v >= t.total ? "var(--ok)" : "var(--red)"; };
+      c.style.color = v >= t.total ? "var(--ok)" : "var(--red)";
+      if(v < t.total){ take.hidden = false; take.textContent = `Accept ${money(v)} as the price`; } };
+    take.onclick = ()=>{ const v = parseFloat(tin.value); if(isNaN(v)) return; setOffer(String(v)); $("#payOffer").value = String(v); payHeader(); pickMethod("Cash"); };
+    upd();
     tin.addEventListener("input", upd);
     $("#payDetail").querySelectorAll("[data-tend]").forEach(b=>b.onclick=()=>{ tin.value=b.dataset.tend; upd(); });
   }
