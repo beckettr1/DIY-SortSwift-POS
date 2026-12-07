@@ -169,6 +169,15 @@
       <pre id="apiOut" hidden></pre>
     </div>
     <div class="card">
+      <h3>Google Sheet backup</h3>
+      <label>Apps Script web app URL</label>
+      <input id="sheetUrl" placeholder="https://script.google.com/macros/s/…/exec">
+      <label>Backup password</label>
+      <input id="sheetToken" type="password" placeholder="Same as TOKEN in the script" autocomplete="off">
+      <p class="muted">Every sale (including custom items and sandbox tests) is copied to your sheet, one row per item. See sheets-backup.gs in the repo for setup.</p>
+      <div class="row" style="margin-top:8px"><button class="btn alt" id="testSheet">Send test row</button><button class="btn alt" id="backfillSheet">Back up all sales on this device</button></div>
+    </div>
+    <div class="card">
       <h3>Payments</h3>
       <label>Cash App $cashtag</label><input id="cashtag" placeholder="$BrassAndBoard">
       <label>Venmo @handle</label><input id="venmo" placeholder="@brassandboard">
@@ -372,7 +381,7 @@ function addInv(k){
   const r = INV.find(x=>x.k===k); if(!r) return;
   const l = cart.lines.find(x=>x.k===k);
   if(l){ if(l.qty < r.qty) l.qty++; else return toast("No more in stock"); }
-  else cart.lines.push({ k, type:"inv", inventoryId:r.inventoryId, stockItemId:r.stockItemId, skuId:r.skuId, name:r.name, meta:`${r.setAbbr||r.set} · ${r.cond}`, listPrice:r.price, price:r.price, qty:1, max:r.qty });
+  else cart.lines.push({ k, type:"inv", inventoryId:r.inventoryId, stockItemId:r.stockItemId, skuId:r.skuId, name:r.name, meta:`${r.setAbbr||r.set} · ${r.cond}`, listPrice:r.price, price:r.price, qty:1, max:r.qty, bin:r.bin });
   persistCart(); toast("Added "+r.name);
 }
 function addCustom(name, price){
@@ -512,7 +521,8 @@ function completeSale(){
     id: newOrderId(), at: new Date().toISOString(), method: payMethod, customer: $("#custName").value.trim(),
     subtotal: t.subtotal, dealDisc: t.dealDisc, extra: t.extra, total: t.total,
     tendered: payMethod==="Cash" && !isNaN(tendered) ? tendered : null,
-    lines, status: lines.some(l=>l.type==="inv") ? "queued" : "local", stage: "create", result: null, error: null, sandbox: isSandbox()
+    lines, status: lines.some(l=>l.type==="inv") ? "queued" : "local", stage: "create", result: null, error: null, sandbox: isSandbox(),
+    backup: S.sheetUrl ? "pending" : "off", backupError: null
   };
   sales.unshift(sale); save(LS.sales, sales);
   // decrement local stock right away so the screen stays honest offline
@@ -543,9 +553,35 @@ function summarizeResult(res){
   lines.forEach(l=>{ const s = l.result || l.status || "ok"; counts[s]=(counts[s]||0)+1; });
   return Object.keys(counts).length ? Object.entries(counts).map(([k,v])=>`${v} ${k}`).join(", ") : "accepted";
 }
+/* Google Sheet backup: text/plain POST avoids a CORS preflight, which Apps Script can't answer */
+async function sendToSheet(payload){
+  const res = await fetch(S.sheetUrl, { method:"POST", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect:"follow" });
+  let data = null; try{ data = await res.json(); }catch{}
+  if(!res.ok || !data || !data.ok) throw new Error((data && data.error) || ("Sheet HTTP " + res.status));
+  return data;
+}
+function sheetPayload(sale){
+  return { token: S.sheetToken, sale: {
+    id: sale.id, at: sale.at, method: sale.method, customer: sale.customer || "", total: sale.total,
+    subtotal: sale.subtotal, dealDisc: sale.dealDisc, extra: sale.extra, sandbox: !!sale.sandbox, status: sale.status,
+    lines: sale.lines.map(l=>({ name:l.name, meta:l.meta || "", type:l.type, qty:l.qty, listPrice:l.listPrice, unitPaid:l.unitNet, linePaid:l.net, skuId:l.skuId ?? "", bin:l.bin || "" }))
+  }};
+}
+async function backupQueue(){
+  if(!S.sheetUrl || !navigator.onLine) return;
+  for(const sale of sales.slice().reverse()){
+    if(sale.backup!=="pending") continue;
+    try{ await sendToSheet(sheetPayload(sale)); sale.backup = "done"; sale.backupError = null; }
+    catch(e){ sale.backupError = e.message; if(e instanceof TypeError) break; }
+    save(LS.sales, sales);
+  }
+}
 async function syncQueue(){
-  if(syncing || !navigator.onLine || !S.apiKey) { renderSales(); return; }
+  if(syncing) return;
+  if(!navigator.onLine){ renderSales(); return; }
   syncing = true;
+  try{ await backupQueue(); }catch{}
+  if(!S.apiKey){ syncing = false; renderSales(); return; }
   try{
     for(const sale of sales.slice().reverse()){       // oldest first
       if(sale.status!=="queued") continue;
@@ -589,7 +625,7 @@ function renderSales(){
       <div class="name">${money(s.total)} · ${esc(s.method)}${s.sandbox?' <span class="deal">SANDBOX</span>':""}</div>
       <div class="meta">${new Date(s.at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})} · ${esc(s.id)}${s.customer?" · "+esc(s.customer):""}</div>
       <div class="meta" style="white-space:normal">${s.lines.map(l=>`${l.qty}× ${esc(l.name)}`).join(", ")}</div>
-      <div class="meta" style="white-space:normal">${st}</div></div></div>`;
+      <div class="meta" style="white-space:normal">${st}${s.backup==="done" ? ' · <span class="status-ok">Sheet ✓</span>' : s.backup==="pending" ? ` · <span class="status-q">Sheet pending</span>${s.backupError?" ("+esc(s.backupError)+")":""}` : ""}</div></div></div>`;
   }).join("") : `<div class="empty">No sales yet</div>`;
 }
 function exportCsv(){
@@ -602,7 +638,7 @@ function exportCsv(){
 }
 
 /* ---------- settings ---------- */
-const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","b2g1Under","quickCfg"];
+const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","b2g1Under","quickCfg","sheetUrl","sheetToken"];
 function fillSettings(){ FIELDS.forEach(f=>{ $("#"+f).value = S[f] ?? ""; }); }
 function saveSettings(){
   FIELDS.forEach(f=>{ S[f] = $("#"+f).value.trim(); });
@@ -723,6 +759,10 @@ $("#resetSandbox").onclick = async ()=>{ if(!isSandbox()) return toast("Only wor
 $("#syncNow").onclick = ()=>{ sales.forEach(s=>{ if(s.status==="failed"){ s.status="queued"; } }); syncQueue(); };
 $("#salesList").addEventListener("click", e=>{ const b=e.target.closest("[data-retry]"); if(!b) return; const s=sales.find(x=>x.id===b.dataset.retry); if(s){ s.status="queued"; s.error=null; save(LS.sales,sales); syncQueue(); } });
 $("#exportCsv").onclick = exportCsv;
+$("#testSheet").onclick = async ()=>{ saveSettings(); if(!S.sheetUrl) return toast("Paste the web app URL first");
+  try{ await sendToSheet({ token:S.sheetToken, test:true }); toast("Sheet connected ✓"); }catch(e){ toast("Sheet: " + e.message); } };
+$("#backfillSheet").onclick = ()=>{ saveSettings(); if(!S.sheetUrl) return toast("Paste the web app URL first");
+  sales.forEach(s=>{ if(s.backup!=="done") s.backup="pending"; }); save(LS.sales, sales); syncQueue(); toast("Backing up…"); };
 $("#wipeSales").onclick = ()=>{ if(confirmInline("#wipeSales")){ sales = sales.filter(s=>s.status==="queued"||s.status==="failed"); save(LS.sales,sales); renderSales(); toast("Cleared sent sales"); } };
 window.addEventListener("online", ()=>{ refreshPills(); syncQueue(); });
 window.addEventListener("offline", refreshPills);
