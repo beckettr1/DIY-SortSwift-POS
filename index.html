@@ -144,6 +144,11 @@
   dialog::backdrop{background:rgba(17,17,19,.35)}
   .dlg{padding:20px}
   .empty{text-align:center;color:var(--muted);padding:28px 12px;font-size:14px}
+  .flow{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px;color:var(--ink-2)}
+  .flow li::marker{font-weight:700;color:var(--ink)}
+  .flow-state{font-size:12px;font-weight:600;background:var(--soft);border-radius:5px;padding:1px 6px;color:var(--ink)}
+  .example{font-size:13px;background:var(--soft);border-radius:8px;padding:8px 10px;margin:12px 0 4px;font-variant-numeric:tabular-nums}
+  .card h4{font-size:14px;margin:20px 0 6px;padding-top:16px;border-top:1px solid var(--line)}
   .wide-only{display:none}
   .sale-head{align-items:baseline;justify-content:space-between;margin:2px 2px 10px}
   .sale-head h3{margin:0;font-size:15px;font-weight:650}
@@ -222,7 +227,7 @@
         <select id="discType" style="width:80px"><option value="pct">%</option><option value="amt">$ off</option></select>
       </div>
       <div class="row" style="margin-top:8px">
-        <label style="margin:0;flex:1">Round total down to whole dollar</label>
+        <label style="margin:0;flex:1">Round this sale's total down to a whole dollar</label>
         <input id="roundDown" type="checkbox" style="width:auto;transform:scale(1.4)">
       </div>
       <div id="totals" style="margin-top:10px"></div>
@@ -266,13 +271,27 @@
       <pre id="apiOut" hidden></pre>
     </div>
     <div class="card">
-      <h3>Google Sheet backup</h3>
-      <label>Apps Script web app URL</label>
-      <input id="sheetUrl" placeholder="https://script.google.com/macros/s/…/exec">
-      <label>Backup password</label>
-      <input id="sheetToken" type="password" placeholder="Same as TOKEN in the script" autocomplete="off">
-      <p class="muted">Every sale (including custom items and sandbox tests) is copied to your sheet, one row per item. See sheets-backup.gs in the repo for setup.</p>
-      <div class="row" style="margin-top:8px"><button class="btn alt" id="testSheet">Send test row</button><button class="btn alt" id="backfillSheet">Back up all sales on this device</button></div>
+      <h3>Pricing</h3>
+      <p class="muted" style="margin:2px 0 12px">A card's price goes through these steps, in order:</p>
+      <ol class="flow">
+        <li><b>SortSwift sets the price.</b> It comes from the <i>Inventory API</i> channel in SortSwift Autopricing. If that channel is switched off, it's your Internal price, the one on your stickers.</li>
+        <li><b>Price lock</b> <span class="flow-state" id="flowLock"></span> keeps the price from the first time a card loaded, so later autopricing changes don't reach the table.</li>
+        <li><b>Rounding</b> <span class="flow-state" id="flowRound"></span> rounds each card up. Library items are never rounded.</li>
+        <li><b>At the table</b>, for one sale only: change a card's price in the cart, add an extra discount, round the sale total down, or type the amount they actually paid. Any of these gets spread across the cards in proportion to their prices.</li>
+      </ol>
+      <p class="example" id="flowExample"></p>
+
+      <h4>Price lock</h4>
+      <div class="row"><label style="margin:0;flex:1">Keep each card's price from when it first loaded</label><input id="priceLockOn" type="checkbox" style="width:auto;transform:scale(1.3)"></div>
+      <p class="muted">Load inventory right after you print labels, and the POS keeps charging the sticker price even if autopricing changes it. New cards lock at their price when they first load. Quantities always update.</p>
+      <p class="muted" id="lockStatus"></p>
+      <button class="btn alt" id="relock">Re-lock all prices now</button>
+      <p class="muted">After you reprint labels: takes today's SortSwift prices as the new sticker prices.</p>
+
+      <h4>Rounding</h4>
+      <div class="row"><label style="margin:0;flex:1">Round each card up to</label>
+        <select id="roundStep" style="width:150px"><option value="0">Off (exact)</option><option value="0.25">$0.25</option><option value="0.5">$0.50</option><option value="1">Whole dollar</option></select></div>
+      <p class="muted">Applied after price lock, so changing it takes effect right away without reloading. If your stickers show exact prices, leave this off or your table price won't match the sticker.</p>
     </div>
     <div class="card">
       <h3>Payments</h3>
@@ -281,12 +300,13 @@
       <label>Other methods (comma separated)</label><input id="otherPay" placeholder="PayPal, Zelle">
     </div>
     <div class="card">
-      <h3>Price lock</h3>
-      <div class="row"><label style="margin:0;flex:1">Keep each card's price from when it was first loaded</label><input id="priceLockOn" type="checkbox" style="width:auto;transform:scale(1.3)"></div>
-      <p class="muted">Load inventory right after you print labels and the POS charges what's on the sticker, even if autopricing changes it later. New cards lock at the price they have when they first load. Quantities always update.</p>
-      <p class="muted" id="lockStatus"></p>
-      <button class="btn alt" id="relock">Re-lock all prices now</button>
-      <p class="muted">Use this after you reprint labels: it takes today's SortSwift prices as the new sticker prices.</p>
+      <h3>Google Sheet backup</h3>
+      <label>Apps Script web app URL</label>
+      <input id="sheetUrl" placeholder="https://script.google.com/macros/s/…/exec">
+      <label>Backup password</label>
+      <input id="sheetToken" type="password" placeholder="Same as TOKEN in the script" autocomplete="off">
+      <p class="muted">Every sale (including custom items and sandbox tests) is copied to your sheet, one row per item. See sheets-backup.gs in the repo for setup.</p>
+      <div class="row" style="margin-top:8px"><button class="btn alt" id="testSheet">Send test row</button><button class="btn alt" id="backfillSheet">Back up all sales on this device</button></div>
     </div>
     <div class="card">
       <h3>Danger zone</h3>
@@ -424,6 +444,7 @@ async function loadInventory(){
     } while(cursor);
     INV = flatten(products);
     const lockMsg = applyPriceLock(INV);
+    applyRounding(INV);
     save(LS.inv, INV); save(LS.invAt, Date.now());
     st.textContent = `Loaded ${INV.length} stock lines (${products.length} products) at ${new Date().toLocaleTimeString()}.${lockMsg}`;
     renderGames(); renderResults(); refreshPills();
@@ -434,6 +455,21 @@ async function loadInventory(){
 }
 
 /* ---------- price lock: keep the first-loaded (sticker) price per stock line ---------- */
+function roundUp(p){
+  const st = Number(S.roundStep) || 0;
+  if(!st || !(p > 0)) return r2(p);
+  return r2(Math.ceil(r2(p) / st - 1e-9) * st);
+}
+// base = SortSwift price after price lock; price = base after rounding (what the POS charges)
+function applyRounding(rows){ for(const r of rows){ if(r.base === undefined) r.base = r.price; r.price = roundUp(r.base); } }
+function renderPricingFlow(){
+  if(!$("#flowLock")) return;
+  const lockOn = S.priceLock !== false, st = Number(S.roundStep)||0;
+  $("#flowLock").textContent = lockOn ? "On" : "Off";
+  $("#flowRound").textContent = st ? `Up to ${st===1 ? "whole dollar" : money(st)}` : "Off";
+  const sample = 2.37, rounded = roundUp(sample);
+  $("#flowExample").textContent = `Example: SortSwift says ${money(sample)}` + (lockOn ? ` → locked at ${money(sample)}` : "") + (st ? ` → rounded to ${money(rounded)}` : "") + ` → the POS charges ${money(rounded)}.`;
+}
 function applyPriceLock(rows){
   if(S.priceLock === false) { renderLockStatus(); return ""; }
   const lock = load(LS.lock, {});
@@ -441,8 +477,8 @@ function applyPriceLock(rows){
   const now = Date.now();
   for(const r of rows){
     const L = lock[r.k];
-    if(L){ r.livePrice = r.price; if(Math.abs(L.price - r.price) >= 0.005) differ++; r.price = L.price; kept++; }
-    else { lock[r.k] = { price: r.price, at: now }; added++; }
+    if(L){ r.livePrice = r.price; if(Math.abs(L.price - r.price) >= 0.005) differ++; r.base = L.price; kept++; }
+    else { lock[r.k] = { price: r.price, at: now }; r.base = r.price; added++; }
   }
   save(LS.lock, lock);
   renderLockStatus();
@@ -492,7 +528,7 @@ function renderResults(){
     const left = r.qty - inCart(r.k);
     return `<div class="item">
       <div class="info"><div class="name">${esc(r.name)}</div>
-      <div class="meta">${[ (r.setAbbr||r.set) + (r.number ? " #"+r.number : ""), r.cond, r.print && r.print!=="Normal" ? r.print : "", r.bin, left+" left", r.livePrice!==undefined && Math.abs(r.livePrice-r.price)>=0.005 ? "SortSwift now "+money(r.livePrice) : "" ].map(x=>String(x||"").trim()).filter(Boolean).map(esc).join(" · ")}</div></div>
+      <div class="meta">${[ (r.setAbbr||r.set) + (r.number ? " #"+r.number : ""), r.cond, r.print && r.print!=="Normal" ? r.print : "", r.bin, left+" left", r.livePrice!==undefined && Math.abs(r.livePrice-(r.base ?? r.price))>=0.005 ? "SortSwift now "+money(r.livePrice) : "" ].map(x=>String(x||"").trim()).filter(Boolean).map(esc).join(" · ")}</div></div>
       <div class="price">${money(r.price)}</div>
       <button class="add" data-k="${esc(r.k)}" ${left<=0?"disabled":""}>+</button></div>`;
   }).join("") + (rows.length>60 ? `<p class="muted" style="text-align:center;padding:10px">${rows.length-60} more. Keep typing to narrow it down.</p>` : "") + (!rows.length ? `<div class="empty">No matches</div>` : "");
@@ -767,10 +803,11 @@ function exportCsv(){
 
 /* ---------- settings ---------- */
 const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","sheetUrl","sheetToken"];
-function fillSettings(){ FIELDS.forEach(f=>{ $("#"+f).value = S[f] ?? ""; }); $("#priceLockOn").checked = S.priceLock !== false; renderLockStatus(); }
+function fillSettings(){ FIELDS.forEach(f=>{ $("#"+f).value = S[f] ?? ""; }); $("#priceLockOn").checked = S.priceLock !== false; $("#roundStep").value = String(Number(S.roundStep)||0); renderLockStatus(); renderPricingFlow(); }
 function saveSettings(){
   FIELDS.forEach(f=>{ S[f] = $("#"+f).value.trim(); });
   S.priceLock = $("#priceLockOn").checked;
+  S.roundStep = parseFloat($("#roundStep").value) || 0;
   if(S.cashtag && !S.cashtag.startsWith("$")) S.cashtag = "$"+S.cashtag;
   if(S.venmo && !S.venmo.startsWith("@")) S.venmo = "@"+S.venmo;
   save(LS.settings, S); fillSettings(); refreshPills(); renderLibrary(); renderCart(); toast("Saved");
@@ -922,6 +959,7 @@ $("#syncNow").onclick = ()=>{ sales.forEach(s=>{ if(s.status==="failed"){ s.stat
 $("#salesList").addEventListener("click", e=>{ const b=e.target.closest("[data-retry]"); if(!b) return; const s=sales.find(x=>x.id===b.dataset.retry); if(s){ s.status="queued"; s.error=null; save(LS.sales,sales); syncQueue(); } });
 $("#exportCsv").onclick = exportCsv;
 $("#priceLockOn").addEventListener("change", saveSettings);
+$("#roundStep").addEventListener("change", ()=>{ saveSettings(); applyRounding(INV); save(LS.inv, INV); renderResults(); renderPricingFlow(); });
 $("#relock").onclick = ()=>{ if(!confirmInline("#relock")) return; save(LS.lock, {}); saveSettings(); loadInventory(); };
 $("#testSheet").onclick = async ()=>{ saveSettings(); if(!S.sheetUrl) return toast("Paste the web app URL first");
   try{ await sendToSheet({ token:S.sheetToken, test:true }); toast("Sheet connected ✓"); }catch(e){ toast("Sheet: " + e.message); } };
@@ -942,6 +980,7 @@ function confirmInline(sel){
 }
 
 /* ---------- boot ---------- */
+applyRounding(INV);
 fillSettings(); refreshPills(); renderGames(); renderResults(); renderLibrary(); renderCart(); renderSales();
 const at = load(LS.invAt, 0);
 if(at) $("#invStatus").textContent = `${INV.length} stock lines cached from ${new Date(at).toLocaleString()}.`;
