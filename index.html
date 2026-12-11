@@ -85,6 +85,10 @@
   .item .name{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .item .meta{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
   .price{font-weight:600;font-variant-numeric:tabular-nums}
+  .thumb{flex:none;width:40px;height:56px;object-fit:contain;border-radius:4px;background:var(--soft)}
+  .thumb.noimg{display:inline-block}
+  img.thumb.noimg{visibility:hidden}
+  #v-cart .thumb{width:32px;height:45px}
   .add{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid var(--line-2);background:#fff;color:var(--ink);font-size:18px;line-height:1;transition:background .15s}
   .add:hover{background:var(--ink);color:#fff;border-color:var(--ink)}
   .add:disabled{opacity:.3;background:#fff;color:var(--ink);border-color:var(--line-2)}
@@ -267,6 +271,8 @@
         <button class="btn alt" id="resetSandbox">Reset sandbox</button>
         <button class="btn alt" id="showRaw">Show raw card data</button>
       </div>
+      <div class="row" style="margin-top:12px"><label style="margin:0;flex:1">Show card images</label><input id="showImagesOn" type="checkbox" style="width:auto;transform:scale(1.3)"></div>
+      <p class="muted">Pictures come from TCGplayer. They need signal the first time, then stay saved on this device for shows without signal. Turn off to save hotspot data.</p>
       <p id="invStatus" class="muted" style="margin-top:10px"></p>
       <pre id="apiOut" hidden></pre>
     </div>
@@ -446,7 +452,7 @@ function flatten(products){
       if(!(s.quantity > 0)) continue;
       rows.push({
         k: s.stockItemId,                 // unique key
-        inventoryId: p.inventoryId, stockItemId: s.stockItemId, skuId: s.skuId,
+        inventoryId: p.inventoryId, stockItemId: s.stockItemId, skuId: s.skuId, productId: p.productId,
         name: String(pick(s, NAME_KEYS) || pick(p, NAME_KEYS) || ((isSandbox() ? "Sandbox card " : "Card ") + (p.productId ?? ""))),
         number: String(p.number || ""),
         set: String(pick(p, SET_KEYS)), setAbbr: String(pick(p, SETAB_KEYS)),
@@ -530,12 +536,41 @@ function findByCode(raw){
   if(!code) return 0;
   const hits = INV.filter(r => (r.codes||[]).includes(code));
   const avail = hits.filter(r => r.qty - inCart(r.k) > 0);
-  if(avail.length === 1){ addInv(avail[0].k); return 1; }
-  if(hits.length > 1){ codeFilter = code; $("#q").value = ""; showView("sell"); showSub("cards"); renderResults(); toast(`${hits.length} matches: pick one`); return hits.length; }
+  const availGroups = groupsOf(avail);
+  if(availGroups.length === 1){ addInv(pickCopy(availGroups[0]).k); return 1; }
+  if(groupsOf(hits).length > 1){ codeFilter = code; $("#q").value = ""; showView("sell"); showSub("cards"); renderResults(); toast(`${hits.length} matches: pick one`); return hits.length; }
   if(hits.length === 1){ toast("Already all in cart"); return 1; }
   toast("No stock for code " + raw); return 0;
 }
 let codeFilter = null;
+
+/* identical copies (same card, condition, printing, language, price) show as one row; the POS picks a copy */
+function groupKey(r){ return [r.inventoryId, r.cond, r.print, r.lang, r.price].join("|"); }
+function groupsOf(rows){
+  const m = new Map();
+  for(const r of rows){ const k = groupKey(r); if(!m.has(k)) m.set(k, []); m.get(k).push(r); }
+  return [...m.values()];
+}
+function leftIn(rows){ return rows.reduce((a,r)=>a + Math.max(0, r.qty - inCart(r.k)), 0); }
+// take from the copy already in the cart first, then the copy with the most left
+function pickCopy(rows){
+  const avail = rows.filter(r => r.qty - inCart(r.k) > 0);
+  if(!avail.length) return null;
+  return avail.find(r => inCart(r.k) > 0) || avail.sort((a,b)=>(b.qty-inCart(b.k))-(a.qty-inCart(a.k)))[0];
+}
+function addGroupOf(k){
+  const r = INV.find(x=>x.k===k); if(!r) return;
+  const pickRow = pickCopy(INV.filter(x=>groupKey(x)===groupKey(r)));
+  if(!pickRow) return toast("No more in stock");
+  addInv(pickRow.k);
+}
+
+/* card images: TCGplayer's picture for the product id (needs signal the first time; then cached) */
+function imgUrl(productId){ return productId && productId < 900000000 ? `https://tcgplayer-cdn.tcgplayer.com/product/${productId}_200w.jpg` : ""; }
+function thumb(productId){
+  const u = S.showImages === false ? "" : imgUrl(productId);
+  return u ? `<img class="thumb" src="${u}" loading="lazy" alt="" onerror="this.classList.add('noimg');this.removeAttribute('src')">` : (S.showImages === false ? "" : `<span class="thumb noimg"></span>`);
+}
 
 /* ---------- search ---------- */
 function renderGames(){
@@ -553,15 +588,19 @@ function renderResults(){
   else if(terms.length){
     rows = rows.filter(r => { const hay = (r.name+" "+(r.number||"")+" "+r.set+" "+r.setAbbr+" "+r.bin+" "+r.cond+" "+r.print+" "+(r.codes||[]).join(" ")).toLowerCase(); return terms.every(t=>hay.includes(t)); });
   } else rows = rows.slice().sort((a,b)=>b.price-a.price);
-  const shown = rows.slice(0,60);
-  box.innerHTML = shown.map(r=>{
-    const left = r.qty - inCart(r.k);
+  const groups = groupsOf(rows);
+  const shown = groups.slice(0,60);
+  box.innerHTML = shown.map(g=>{
+    const r = g[0], left = leftIn(g);
+    const bins = [...new Set(g.map(x=>x.bin).filter(Boolean))];
+    const binText = bins.length > 1 ? `${bins.length} bins` : (bins[0] || "");
     return `<div class="item">
+      ${thumb(r.productId)}
       <div class="info"><div class="name">${esc(r.name)}</div>
-      <div class="meta">${[ (r.setAbbr||r.set) + (r.number ? " #"+r.number : ""), r.cond, r.print && r.print!=="Normal" ? r.print : "", r.bin, left+" left", r.livePrice!==undefined && Math.abs(r.livePrice-(r.base ?? r.price))>=0.005 ? "SortSwift now "+money(r.livePrice) : "" ].map(x=>String(x||"").trim()).filter(Boolean).map(esc).join(" · ")}</div></div>
+      <div class="meta">${[ (r.setAbbr||r.set) + (r.number ? " #"+r.number : ""), r.cond, r.print && r.print!=="Normal" ? r.print : "", binText, left+" left", r.livePrice!==undefined && Math.abs(r.livePrice-(r.base ?? r.price))>=0.005 ? "SortSwift now "+money(r.livePrice) : "" ].map(x=>String(x||"").trim()).filter(Boolean).map(esc).join(" · ")}</div></div>
       <div class="price">${money(r.price)}</div>
       <button class="add" data-k="${esc(r.k)}" ${left<=0?"disabled":""}>+</button></div>`;
-  }).join("") + (rows.length>60 ? `<p class="muted" style="text-align:center;padding:10px">${rows.length-60} more. Keep typing to narrow it down.</p>` : "") + (!rows.length ? `<div class="empty">No matches</div>` : "");
+  }).join("") + (groups.length>60 ? `<p class="muted" style="text-align:center;padding:10px">${groups.length-60} more. Keep typing to narrow it down.</p>` : "") + (!rows.length ? `<div class="empty">No matches</div>` : "");
 }
 
 /* ---------- cart ---------- */
@@ -569,7 +608,7 @@ function addInv(k){
   const r = INV.find(x=>x.k===k); if(!r) return;
   const l = cart.lines.find(x=>x.k===k);
   if(l){ if(l.qty < r.qty) l.qty++; else return toast("No more in stock"); }
-  else cart.lines.push({ k, type:"inv", inventoryId:r.inventoryId, stockItemId:r.stockItemId, skuId:r.skuId, name:r.name, meta:`${r.setAbbr||r.set} · ${r.cond}`, listPrice:r.price, price:r.price, qty:1, max:r.qty, bin:r.bin });
+  else cart.lines.push({ k, type:"inv", inventoryId:r.inventoryId, stockItemId:r.stockItemId, skuId:r.skuId, name:r.name, productId:r.productId, meta:[r.setAbbr||r.set, r.cond, r.bin].filter(Boolean).join(" · "), listPrice:r.price, price:r.price, qty:1, max:r.qty, bin:r.bin });
   persistCart(); toast("Added "+r.name);
 }
 function addCustom(name, price, qty=1, meta="Custom item"){
@@ -617,6 +656,7 @@ function renderCart(){
   const box = $("#cartList");
   box.innerHTML = cart.lines.length ? cart.lines.map((l,i)=>`
     <div class="item">
+      ${l.type==="inv" ? thumb(l.productId) : ""}
       <div class="info"><div class="name">${esc(l.name)}${l.price < l.listPrice ? `<span class="deal">${money(l.listPrice)}→</span>`:""}</div>
       <div class="meta">${esc(l.meta)}</div></div>
       <input class="pr-in" type="number" step="0.01" inputmode="decimal" value="${l.price.toFixed(2)}" data-price="${i}">
@@ -833,10 +873,11 @@ function exportCsv(){
 
 /* ---------- settings ---------- */
 const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","sheetUrl","sheetToken"];
-function fillSettings(){ FIELDS.forEach(f=>{ $("#"+f).value = S[f] ?? ""; }); $("#priceLockOn").checked = S.priceLock !== false; $("#roundStep").value = String(Number(S.roundStep)||0); renderLockStatus(); renderPricingFlow(); }
+function fillSettings(){ FIELDS.forEach(f=>{ $("#"+f).value = S[f] ?? ""; }); $("#priceLockOn").checked = S.priceLock !== false; $("#showImagesOn").checked = S.showImages !== false; $("#roundStep").value = String(Number(S.roundStep)||0); renderLockStatus(); renderPricingFlow(); }
 function saveSettings(){
   FIELDS.forEach(f=>{ S[f] = $("#"+f).value.trim(); });
   S.priceLock = $("#priceLockOn").checked;
+  S.showImages = $("#showImagesOn").checked;
   S.roundStep = parseFloat($("#roundStep").value) || 0;
   if(S.cashtag && !S.cashtag.startsWith("$")) S.cashtag = "$"+S.cashtag;
   if(S.venmo && !S.venmo.startsWith("@")) S.venmo = "@"+S.venmo;
@@ -948,7 +989,7 @@ $("#openScan").onclick = startScan;
 $("#scanDone").onclick = stopScan;
 $("#scanDlg").addEventListener("close", stopScan);
 $("#gameChips").addEventListener("click", e=>{ const b=e.target.closest("[data-g]"); if(!b) return; game=b.dataset.g; renderGames(); renderResults(); });
-$("#results").addEventListener("click", e=>{ const b=e.target.closest("[data-k]"); if(b) addInv(b.dataset.k); });
+$("#results").addEventListener("click", e=>{ const b=e.target.closest("[data-k]"); if(b) addGroupOf(b.dataset.k); });
 $("#libGrid").addEventListener("click", e=>{
   const del = e.target.closest("[data-libdel]");
   if(del && libEditing){ library().splice(+del.dataset.libdel,1); save(LS.settings,S); renderLibrary(); return; }
@@ -1015,7 +1056,10 @@ document.addEventListener("keydown", e=>{
 });
 $("#cartList").addEventListener("click", e=>{
   const inc = e.target.closest("[data-inc]"), dec = e.target.closest("[data-dec]");
-  if(inc){ const l = cart.lines[+inc.dataset.inc]; if(l.qty < l.max) l.qty++; else toast("No more in stock"); persistCart(); }
+  if(inc){ const l = cart.lines[+inc.dataset.inc];
+    if(l.qty < l.max){ l.qty++; persistCart(); }
+    else if(l.type==="inv"){ addGroupOf(l.k); }   // this copy is used up: take an identical copy from another bin
+    else toast("No more in stock"); }
   if(dec){ const i=+dec.dataset.dec; cart.lines[i].qty--; if(cart.lines[i].qty<=0) cart.lines.splice(i,1); persistCart(); }
 });
 $("#cartList").addEventListener("change", e=>{ const p=e.target.closest("[data-price]"); if(!p) return; const v=parseFloat(p.value); if(v>=0){ cart.lines[+p.dataset.price].price = r2(v); } persistCart(); });
@@ -1041,6 +1085,7 @@ $("#syncNow").onclick = ()=>{ sales.forEach(s=>{ if(s.status==="failed"){ s.stat
 $("#salesList").addEventListener("click", e=>{ const b=e.target.closest("[data-retry]"); if(!b) return; const s=sales.find(x=>x.id===b.dataset.retry); if(s){ s.status="queued"; s.error=null; save(LS.sales,sales); syncQueue(); } });
 $("#exportCsv").onclick = exportCsv;
 $("#priceLockOn").addEventListener("change", saveSettings);
+$("#showImagesOn").addEventListener("change", ()=>{ saveSettings(); renderResults(); });
 $("#roundStep").addEventListener("change", ()=>{ saveSettings(); applyRounding(INV); save(LS.inv, INV); renderResults(); renderPricingFlow(); });
 $("#relock").onclick = ()=>{ if(!confirmInline("#relock")) return; save(LS.lock, {}); saveSettings(); loadInventory(); };
 $("#testSheet").onclick = async ()=>{ saveSettings(); if(!S.sheetUrl) return toast("Paste the web app URL first");
