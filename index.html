@@ -107,6 +107,15 @@
   .tile .t-del{position:absolute;top:6px;right:6px;width:26px;height:26px;border-radius:50%;border:1px solid var(--line-2);background:#fff;color:var(--red);font-size:15px;line-height:1;display:none}
   .lib-grid.editing .t-del{display:block}
   .lib-grid.editing .tile{border-style:dashed}
+  .tile.add-tile{border-style:dashed;justify-content:center;align-items:center;text-align:center;color:var(--ink-2);font-weight:600;gap:4px}
+  .tile.add-tile .plus{font-size:24px;line-height:1;font-weight:400}
+  .lib-grid.editing .tile.add-tile{display:none}
+  .cd-title{font-size:13px;font-weight:600;color:var(--muted);text-align:center}
+  .cd-amount{font-size:44px;font-weight:750;letter-spacing:-.02em;text-align:center;margin:4px 0 14px;font-variant-numeric:tabular-nums}
+  .keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .keypad button{font:inherit;font-size:22px;font-weight:500;padding:14px 0;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+  .keypad button:hover{background:var(--soft)}
+  .keypad button:active{background:var(--line)}
   .tile.empty-tile{color:var(--muted);justify-content:center;align-items:center;text-align:center;border-style:dashed;cursor:default}
 
   /* cart */
@@ -201,19 +210,8 @@
     <div id="results" class="list"></div>
     </div>
     <div id="sub-library">
-      <div class="lib-head"><span class="muted">Items that aren't in SortSwift. Tap to add to the sale.</span><button class="btn alt" id="libEdit">Edit</button></div>
+      <div class="lib-head"><span class="muted" id="libHint">Items that aren't in SortSwift. Tap to add to the sale.</span><button class="btn alt" id="libEdit">Edit</button></div>
       <div id="libGrid" class="lib-grid"></div>
-      <div class="card" style="margin-top:14px">
-        <h3>Custom item</h3>
-        <div class="row" style="margin-top:8px">
-          <input id="customName" placeholder="Name">
-          <input id="customPrice" type="number" step="0.01" inputmode="decimal" placeholder="$ price" style="width:110px">
-        </div>
-        <div class="row" style="margin-top:10px">
-          <label style="margin:0;flex:1;display:flex;align-items:center;gap:8px;font-weight:500"><input id="customSave" type="checkbox" style="width:auto"> Save to library</label>
-          <button class="btn" id="addCustom">Add to sale</button>
-        </div>
-      </div>
     </div>
   </section>
 
@@ -348,6 +346,28 @@
   <div class="scanbox"><video id="scanVideo" playsinline muted></video></div>
   <p id="scanMsg" class="muted" style="text-align:center;min-height:42px;margin:10px 0">Point at a SortSwift label or a sealed box barcode</p>
   <button class="btn" id="scanDone" style="width:100%">Done</button>
+</div></dialog>
+
+<dialog id="customDlg"><div class="dlg">
+  <div class="cd-title" id="cdTitle">Custom item</div>
+  <div class="cd-amount" id="cdAmount">$0.00</div>
+  <div class="keypad" id="keypad">
+    <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
+    <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
+    <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
+    <button data-key="00">00</button><button data-key="0">0</button><button data-key="back" aria-label="Delete">⌫</button>
+  </div>
+  <input id="cdName" placeholder="Name (optional)" autocomplete="off" style="margin-top:12px">
+  <div class="row" id="cdQtyRow" style="margin-top:10px">
+    <label style="margin:0;flex:1">Quantity</label>
+    <div class="qty"><button data-cdq="-1">−</button><b id="cdQty" style="width:26px;text-align:center">1</b><button data-cdq="1">+</button></div>
+  </div>
+  <label id="cdSaveRow" style="display:flex;align-items:center;gap:8px;font-weight:500;margin:12px 0 0"><input id="cdSave" type="checkbox" style="width:auto"> Save to library</label>
+  <div class="row" style="margin-top:16px">
+    <button class="btn red" id="cdDelete" hidden>Delete</button>
+    <button class="btn alt" id="cdCancel" style="flex:1">Cancel</button>
+    <button class="btn" id="cdOk" style="flex:2" disabled>Add to sale</button>
+  </div>
 </div></dialog>
 
 <div class="toast" id="toast"></div>
@@ -552,9 +572,9 @@ function addInv(k){
   else cart.lines.push({ k, type:"inv", inventoryId:r.inventoryId, stockItemId:r.stockItemId, skuId:r.skuId, name:r.name, meta:`${r.setAbbr||r.set} · ${r.cond}`, listPrice:r.price, price:r.price, qty:1, max:r.qty, bin:r.bin });
   persistCart(); toast("Added "+r.name);
 }
-function addCustom(name, price){
+function addCustom(name, price, qty=1, meta="Custom item"){
   if(!name || !(price>=0)) return toast("Need a name and price");
-  cart.lines.push({ k:"c"+Date.now()+Math.random().toString(36).slice(2,6), type:"custom", name, meta:"Custom item", listPrice:price, price, qty:1, max:999 });
+  cart.lines.push({ k:"c"+Date.now()+Math.random().toString(36).slice(2,6), type:"custom", name, meta, listPrice:price, price, qty:Math.max(1,qty|0), max:999 });
   persistCart(); toast("Added "+name);
 }
 function persistCart(){ save(LS.cart, cart); renderCart(); renderResults(); }
@@ -837,8 +857,10 @@ function renderLibrary(){
   const g = $("#libGrid");
   g.classList.toggle("editing", libEditing);
   $("#libEdit").textContent = libEditing ? "Done" : "Edit";
-  g.innerHTML = lib.map((x,i)=>`<button class="tile" data-lib="${i}"><span class="t-name">${esc(x.name)}</span><span class="t-price">${money(x.price)}</span><span class="t-del" data-libdel="${i}" title="Remove">×</span></button>`).join("")
-    || `<div class="tile empty-tile">No saved items yet. Add a custom item below and tick "Save to library".</div>`;
+  $("#libHint").textContent = libEditing ? "Tap a tile to change its name or price, or × to remove it." : "Items that aren't in SortSwift. Tap to add to the sale.";
+  g.innerHTML = `<button class="tile add-tile" data-custom="1"><span class="plus">+</span><span>Custom item</span></button>`
+    + lib.map((x,i)=>`<button class="tile" data-lib="${i}"><span class="t-name">${esc(x.name)}</span><span class="t-price">${money(x.price)}</span><span class="t-del" data-libdel="${i}" title="Remove">×</span></button>`).join("")
+    + (lib.length || libEditing ? "" : `<div class="tile empty-tile">Tick "Save to library" on a custom item to keep it here.</div>`);
 }
 function showSub(which){
   document.querySelectorAll(".subtabs button").forEach(b=>b.classList.toggle("on", b.dataset.sub===which));
@@ -877,6 +899,7 @@ let wedge = "", wedgeT = 0;
 document.addEventListener("keydown", e=>{
   const tag = (document.activeElement && document.activeElement.tagName) || "";
   if(tag==="INPUT" || tag==="TEXTAREA" || tag==="SELECT") return;
+  if(document.querySelector("dialog[open]")) return;
   const now = Date.now();
   if(now - wedgeT > 80) wedge = "";
   wedgeT = now;
@@ -929,18 +952,67 @@ $("#results").addEventListener("click", e=>{ const b=e.target.closest("[data-k]"
 $("#libGrid").addEventListener("click", e=>{
   const del = e.target.closest("[data-libdel]");
   if(del && libEditing){ library().splice(+del.dataset.libdel,1); save(LS.settings,S); renderLibrary(); return; }
-  const t = e.target.closest("[data-lib]"); if(!t || libEditing) return;
-  const x = library()[+t.dataset.lib]; addCustom(x.name, x.price);
+  if(e.target.closest("[data-custom]")) return openCustom();
+  const t = e.target.closest("[data-lib]"); if(!t) return;
+  if(libEditing) return openCustom(+t.dataset.lib);
+  const x = library()[+t.dataset.lib]; addCustom(x.name, x.price, 1, "Library item");
 });
 $("#libEdit").onclick = ()=>{ libEditing = !libEditing; renderLibrary(); };
 document.querySelector(".subtabs").addEventListener("click", e=>{ const b=e.target.closest("[data-sub]"); if(b) showSub(b.dataset.sub); });
-$("#addCustom").onclick = ()=>{
-  const name = $("#customName").value.trim(), price = parseFloat($("#customPrice").value);
-  if(!name || !(price>=0)) return toast("Need a name and price");
-  addCustom(name, price);
-  if($("#customSave").checked){ library().push({name, price:r2(price)}); save(LS.settings,S); renderLibrary(); }
-  $("#customName").value=""; $("#customPrice").value=""; $("#customSave").checked=false;
+/* custom item keypad: digits fill in from the cents, like a register (5 9 9 = $5.99) */
+let cd = { digits:"", qty:1, edit:null };
+function cdCents(){ return parseInt(cd.digits || "0", 10); }
+function cdRender(){
+  $("#cdAmount").textContent = money(cdCents()/100);
+  $("#cdQty").textContent = cd.qty;
+  const edit = cd.edit !== null;
+  $("#cdOk").disabled = !edit && cdCents() === 0 && !$("#cdName").value.trim();
+  $("#cdOk").textContent = edit ? "Save" : (cd.qty > 1 ? `Add ${cd.qty} to sale` : "Add to sale");
+}
+function cdKey(k){
+  if(k==="back") cd.digits = cd.digits.slice(0,-1);
+  else if((cd.digits + k).replace(/^0+/,"").length <= 7) cd.digits = (cd.digits + k).replace(/^0+/,"");
+  cdRender();
+}
+function openCustom(editIndex=null){
+  cd = { digits:"", qty:1, edit:editIndex };
+  const edit = editIndex !== null;
+  const x = edit ? library()[editIndex] : null;
+  if(x) cd.digits = String(Math.round(x.price*100));
+  $("#cdTitle").textContent = edit ? "Edit library item" : "Custom item";
+  $("#cdName").value = x ? x.name : "";
+  $("#cdQtyRow").hidden = edit; $("#cdSaveRow").hidden = edit; $("#cdDelete").hidden = !edit;
+  $("#cdSave").checked = false;
+  cdRender();
+  $("#customDlg").showModal();
+  $("#cdName").blur();
+}
+$("#keypad").addEventListener("click", e=>{ const b=e.target.closest("[data-key]"); if(b) cdKey(b.dataset.key); });
+document.querySelectorAll("[data-cdq]").forEach(b=>b.onclick=()=>{ cd.qty = Math.max(1, cd.qty + (+b.dataset.cdq)); cdRender(); });
+$("#cdName").addEventListener("input", cdRender);
+$("#cdCancel").onclick = ()=>$("#customDlg").close();
+$("#cdDelete").onclick = ()=>{ if(!confirmInline("#cdDelete")) return; library().splice(cd.edit,1); save(LS.settings,S); renderLibrary(); $("#customDlg").close(); };
+$("#cdOk").onclick = ()=>{
+  const price = r2(cdCents()/100), name = $("#cdName").value.trim();
+  if(cd.edit !== null){
+    if(!name) return toast("Give it a name");
+    library()[cd.edit] = { name, price }; save(LS.settings,S); renderLibrary(); $("#customDlg").close(); toast("Saved"); return;
+  }
+  const finalName = name || "Custom item";
+  if($("#cdSave").checked){
+    if(!name) return toast("Name it to save it to the library");
+    library().push({ name, price }); save(LS.settings,S); renderLibrary();
+  }
+  addCustom(finalName, price, cd.qty);
+  $("#customDlg").close();
 };
+// type on a keyboard while the keypad is open (unless you're typing the name)
+document.addEventListener("keydown", e=>{
+  if(!$("#customDlg").open || document.activeElement === $("#cdName")) return;
+  if(/^[0-9]$/.test(e.key)){ e.preventDefault(); cdKey(e.key); }
+  else if(e.key==="Backspace"){ e.preventDefault(); cdKey("back"); }
+  else if(e.key==="Enter" && !$("#cdOk").disabled){ e.preventDefault(); $("#cdOk").click(); }
+});
 $("#cartList").addEventListener("click", e=>{
   const inc = e.target.closest("[data-inc]"), dec = e.target.closest("[data-dec]");
   if(inc){ const l = cart.lines[+inc.dataset.inc]; if(l.qty < l.max) l.qty++; else toast("No more in stock"); persistCart(); }
