@@ -191,8 +191,8 @@
   <div class="pos-grid active" id="posGrid">
   <!-- SELL -->
   <section id="v-sell" class="view on">
-    <div class="subtabs"><div class="tabs"><button data-sub="cards" class="on">Cards</button><button data-sub="library">Library</button></div></div>
-    <div id="sub-cards">
+    <div class="subtabs"><div class="tabs"><button data-sub="library" class="on">Library</button><button data-sub="cards">Cards</button></div></div>
+    <div id="sub-cards" hidden>
     <div class="row">
       <input id="q" type="search" placeholder="Search or scan (SKU, UPC, name, bin)…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
       <button class="scanbtn" id="openScan" title="Scan with camera">📷</button>
@@ -200,7 +200,7 @@
     <div id="gameChips" class="chips"></div>
     <div id="results" class="list"></div>
     </div>
-    <div id="sub-library" hidden>
+    <div id="sub-library">
       <div class="lib-head"><span class="muted">Items that aren't in SortSwift. Tap to add to the sale.</span><button class="btn alt" id="libEdit">Edit</button></div>
       <div id="libGrid" class="lib-grid"></div>
       <div class="card" style="margin-top:14px">
