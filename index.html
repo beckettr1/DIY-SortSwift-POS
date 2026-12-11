@@ -132,6 +132,25 @@
   dialog::backdrop{background:rgba(17,17,19,.35)}
   .dlg{padding:20px}
   .empty{text-align:center;color:var(--muted);padding:28px 12px;font-size:14px}
+  .wide-only{display:none}
+  .sale-head{align-items:baseline;justify-content:space-between;margin:2px 2px 10px}
+  .sale-head h3{margin:0;font-size:15px;font-weight:650}
+  @media (min-width:980px){
+    .bar, main, .checkout-bar>.inner{max-width:1280px}
+    main{padding-bottom:32px}
+    .pos-grid.active{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:20px;align-items:start}
+    .pos-grid.active>.view{display:block}
+    #v-cart{position:sticky;top:70px;max-height:calc(100vh - 86px);overflow:auto;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}
+    #v-cart .list{border:0;border-radius:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+    #v-cart .item{padding:10px 2px}
+    #v-cart .card{border:0;padding:12px 0 0;margin:0}
+    #v-cart .empty{padding:36px 10px}
+    .wide-only{display:block}
+    .sale-head.wide-only{display:flex}
+    nav button[data-v=cart]{display:none}
+    .checkout-bar{display:none}
+    .toast{bottom:28px}
+  }
   #scanVideo{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;background:#000;display:block}
   .scanbox{position:relative}
   .scanbox::after{content:"";position:absolute;left:12%;right:12%;top:50%;height:2px;background:rgba(255,255,255,.85);border-radius:2px}
@@ -150,6 +169,7 @@
 </div></header>
 
 <main>
+  <div class="pos-grid active" id="posGrid">
   <!-- SELL -->
   <section id="v-sell" class="view on">
     <div class="row">
@@ -171,6 +191,7 @@
 
   <!-- CART -->
   <section id="v-cart" class="view">
+    <div class="sale-head wide-only"><h3>Current sale</h3><span class="muted" id="saleCount"></span></div>
     <div id="cartList" class="list"></div>
     <div class="card" style="margin-top:12px">
       <div class="offer"><label>Amount paid, if different</label><span style="font-size:20px;font-weight:700">$</span><input id="cartOffer" type="number" step="0.01" inputmode="decimal" placeholder="—"></div>
@@ -184,9 +205,11 @@
         <input id="roundDown" type="checkbox" style="width:auto;transform:scale(1.4)">
       </div>
       <div id="totals" style="margin-top:10px"></div>
-      <button class="btn red" id="clearCart" style="margin-top:12px;width:100%">Clear cart</button>
+      <button class="btn wide-only" id="goPay2" style="margin-top:12px;width:100%;padding:14px;font-size:16px" disabled>Charge</button>
+      <button class="btn red" id="clearCart" style="margin-top:8px;width:100%">Clear cart</button>
     </div>
   </section>
+  </div>
 
   <!-- SALES -->
   <section id="v-sales" class="view">
@@ -516,7 +539,7 @@ function renderCart(){
       <div class="meta">${esc(l.meta)}</div></div>
       <input class="pr-in" type="number" step="0.01" inputmode="decimal" value="${l.price.toFixed(2)}" data-price="${i}">
       <div class="qty"><button data-dec="${i}">−</button><b style="width:22px;text-align:center">${l.qty}</b><button data-inc="${i}">+</button></div>
-    </div>`).join("") : `<div class="empty">Cart is empty</div>`;
+    </div>`).join("") : `<div class="empty">No items yet. Search or scan a card to add it.</div>`;
   const offer = cart.discType==="total";
   if(document.activeElement !== $("#discVal")) $("#discVal").value = offer ? "" : cart.discVal;
   $("#discType").value = offer ? "pct" : cart.discType; $("#roundDown").checked = !!cart.roundDown;
@@ -529,6 +552,9 @@ function renderCart(){
   $("#barCount").textContent = `${t.count} item${t.count===1?"":"s"}`;
   $("#barTotal").textContent = money(t.total);
   $("#goPay").disabled = !t.count;
+  $("#goPay2").disabled = !t.count;
+  $("#goPay2").textContent = t.count ? `Charge ${money(t.total)}` : "Charge";
+  $("#saleCount").textContent = t.count ? `${t.count} item${t.count===1?"":"s"}` : "";
   const b = $("#cartBadge"); b.hidden = !t.count; b.textContent = t.count;
 }
 
@@ -750,6 +776,7 @@ function refreshPills(){
 function showView(v){
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on", x.dataset.v===v));
   document.querySelectorAll(".view").forEach(x=>x.classList.toggle("on", x.id==="v-"+v));
+  $("#posGrid").classList.toggle("active", v==="sell" || v==="cart");
   if(v==="sales") renderSales();
   window.scrollTo(0,0);
 }
@@ -830,6 +857,7 @@ $("#discType").addEventListener("change", e=>{ if(cart.discType==="total"){ cart
 $("#roundDown").addEventListener("change", e=>{ cart.roundDown = e.target.checked; persistCart(); });
 $("#clearCart").onclick = ()=>{ if(cart.lines.length && confirmInline("#clearCart")) { cart.lines=[]; cart.discVal=""; cart.discType="pct"; cart.roundDown=false; persistCart(); } };
 $("#goPay").onclick = openPay;
+$("#goPay2").onclick = openPay;
 $("#payMethods").addEventListener("click", e=>{ const b=e.target.closest("[data-m]"); if(b) pickMethod(b.dataset.m); });
 $("#payCancel").onclick = ()=>$("#payDlg").close();
 $("#payDone").onclick = completeSale;
