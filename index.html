@@ -93,9 +93,21 @@
   .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
   .card h3{margin:0 0 4px;font-size:15px;font-weight:650}
   #v-sell .card{margin-top:16px}
-  #quickItems{border:0;border-radius:0;margin:6px -16px 0}
-  #quickItems .item{padding:10px 16px}
-  #quickItems .item:first-child{border-top:1px solid var(--line)}
+  .subtabs{margin-bottom:12px}
+  .subtabs .tabs{width:100%}
+  .subtabs .tabs button{flex:1;justify-content:center}
+  .lib-head{display:flex;align-items:center;gap:10px;justify-content:space-between;margin-bottom:10px}
+  .lib-head .btn{padding:6px 12px}
+  .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  .tile{position:relative;text-align:left;font:inherit;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;min-height:92px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;transition:border-color .15s,transform .05s}
+  .tile:hover{border-color:var(--ink)}
+  .tile:active{transform:scale(.98)}
+  .tile .t-name{font-weight:600;line-height:1.25}
+  .tile .t-price{font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+  .tile .t-del{position:absolute;top:6px;right:6px;width:26px;height:26px;border-radius:50%;border:1px solid var(--line-2);background:#fff;color:var(--red);font-size:15px;line-height:1;display:none}
+  .lib-grid.editing .t-del{display:block}
+  .lib-grid.editing .tile{border-style:dashed}
+  .tile.empty-tile{color:var(--muted);justify-content:center;align-items:center;text-align:center;border-style:dashed;cursor:default}
 
   /* cart */
   .qty{display:flex;align-items:center;gap:2px;border:1px solid var(--line-2);border-radius:8px;padding:2px}
@@ -172,19 +184,28 @@
   <div class="pos-grid active" id="posGrid">
   <!-- SELL -->
   <section id="v-sell" class="view on">
+    <div class="subtabs"><div class="tabs"><button data-sub="cards" class="on">Cards</button><button data-sub="library">Library</button></div></div>
+    <div id="sub-cards">
     <div class="row">
       <input id="q" type="search" placeholder="Search or scan (SKU, UPC, name, bin)…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
       <button class="scanbtn" id="openScan" title="Scan with camera">📷</button>
     </div>
     <div id="gameChips" class="chips"></div>
     <div id="results" class="list"></div>
-    <div class="card" style="margin-top:14px">
-      <h3>Quick items</h3>
-      <div id="quickItems" class="list"></div>
-      <div class="row" style="margin-top:8px">
-        <input id="customName" placeholder="Custom item (not in SortSwift)">
-        <input id="customPrice" type="number" step="0.01" inputmode="decimal" placeholder="$" style="width:90px">
-        <button class="btn alt" id="addCustom">Add</button>
+    </div>
+    <div id="sub-library" hidden>
+      <div class="lib-head"><span class="muted">Items that aren't in SortSwift. Tap to add to the sale.</span><button class="btn alt" id="libEdit">Edit</button></div>
+      <div id="libGrid" class="lib-grid"></div>
+      <div class="card" style="margin-top:14px">
+        <h3>Custom item</h3>
+        <div class="row" style="margin-top:8px">
+          <input id="customName" placeholder="Name">
+          <input id="customPrice" type="number" step="0.01" inputmode="decimal" placeholder="$ price" style="width:110px">
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label style="margin:0;flex:1;display:flex;align-items:center;gap:8px;font-weight:500"><input id="customSave" type="checkbox" style="width:auto"> Save to library</label>
+          <button class="btn" id="addCustom">Add to sale</button>
+        </div>
       </div>
     </div>
   </section>
@@ -266,11 +287,6 @@
       <p class="muted" id="lockStatus"></p>
       <button class="btn alt" id="relock">Re-lock all prices now</button>
       <p class="muted">Use this after you reprint labels: it takes today's SortSwift prices as the new sticker prices.</p>
-    </div>
-    <div class="card">
-      <h3>Quick items</h3>
-      <label>One per line: name | price</label>
-      <textarea id="quickCfg" rows="4" placeholder="Pokemon Starter Collection | 10&#10;MTG Starter Kit | 10"></textarea>
     </div>
     <div class="card">
       <h3>Danger zone</h3>
@@ -449,7 +465,7 @@ function findByCode(raw){
   const hits = INV.filter(r => (r.codes||[]).includes(code));
   const avail = hits.filter(r => r.qty - inCart(r.k) > 0);
   if(avail.length === 1){ addInv(avail[0].k); return 1; }
-  if(hits.length > 1){ codeFilter = code; $("#q").value = ""; showView("sell"); renderResults(); toast(`${hits.length} matches: pick one`); return hits.length; }
+  if(hits.length > 1){ codeFilter = code; $("#q").value = ""; showView("sell"); showSub("cards"); renderResults(); toast(`${hits.length} matches: pick one`); return hits.length; }
   if(hits.length === 1){ toast("Already all in cart"); return 1; }
   toast("No stock for code " + raw); return 0;
 }
@@ -750,19 +766,38 @@ function exportCsv(){
 }
 
 /* ---------- settings ---------- */
-const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","quickCfg","sheetUrl","sheetToken"];
+const FIELDS = ["apiKey","proxyUrl","cashtag","venmo","otherPay","sheetUrl","sheetToken"];
 function fillSettings(){ FIELDS.forEach(f=>{ $("#"+f).value = S[f] ?? ""; }); $("#priceLockOn").checked = S.priceLock !== false; renderLockStatus(); }
 function saveSettings(){
   FIELDS.forEach(f=>{ S[f] = $("#"+f).value.trim(); });
   S.priceLock = $("#priceLockOn").checked;
   if(S.cashtag && !S.cashtag.startsWith("$")) S.cashtag = "$"+S.cashtag;
   if(S.venmo && !S.venmo.startsWith("@")) S.venmo = "@"+S.venmo;
-  save(LS.settings, S); fillSettings(); refreshPills(); renderQuick(); renderCart(); toast("Saved");
+  save(LS.settings, S); fillSettings(); refreshPills(); renderLibrary(); renderCart(); toast("Saved");
 }
-function quickItems(){ return (S.quickCfg||"").split("\n").map(l=>l.split("|")).filter(p=>p.length>=2 && p[0].trim()).map(p=>({name:p[0].trim(), price:parseFloat(p[1])||0})); }
-function renderQuick(){
-  const q = quickItems();
-  $("#quickItems").innerHTML = q.map((x,i)=>`<div class="item"><div class="info"><div class="name">${esc(x.name)}</div></div><div class="price">${money(x.price)}</div><button class="add" data-quick="${i}">+</button></div>`).join("") || `<p class="muted">Add quick items in Settings.</p>`;
+/* ---------- library: saved items that aren't in SortSwift ---------- */
+function library(){
+  if(!Array.isArray(S.library)){
+    // carry over the old "Quick items" text list
+    S.library = (S.quickCfg||"").split("\n").map(l=>l.split("|")).filter(p=>p.length>=2 && p[0].trim()).map(p=>({name:p[0].trim(), price:parseFloat(p[1])||0}));
+    save(LS.settings, S);
+  }
+  return S.library;
+}
+let libEditing = false;
+function renderLibrary(){
+  const lib = library();
+  const g = $("#libGrid");
+  g.classList.toggle("editing", libEditing);
+  $("#libEdit").textContent = libEditing ? "Done" : "Edit";
+  g.innerHTML = lib.map((x,i)=>`<button class="tile" data-lib="${i}"><span class="t-name">${esc(x.name)}</span><span class="t-price">${money(x.price)}</span><span class="t-del" data-libdel="${i}" title="Remove">×</span></button>`).join("")
+    || `<div class="tile empty-tile">No saved items yet. Add a custom item below and tick "Save to library".</div>`;
+}
+function showSub(which){
+  document.querySelectorAll(".subtabs button").forEach(b=>b.classList.toggle("on", b.dataset.sub===which));
+  $("#sub-cards").hidden = which!=="cards";
+  $("#sub-library").hidden = which!=="library";
+  if(which==="cards" && matchMedia("(pointer:fine)").matches) setTimeout(()=>$("#q").focus(), 0);
 }
 function refreshPills(){
   const n = $("#netPill"); n.textContent = navigator.onLine ? "Online" : "Offline"; n.className = "pill" + (navigator.onLine ? "" : " bad");
@@ -844,8 +879,21 @@ $("#scanDone").onclick = stopScan;
 $("#scanDlg").addEventListener("close", stopScan);
 $("#gameChips").addEventListener("click", e=>{ const b=e.target.closest("[data-g]"); if(!b) return; game=b.dataset.g; renderGames(); renderResults(); });
 $("#results").addEventListener("click", e=>{ const b=e.target.closest("[data-k]"); if(b) addInv(b.dataset.k); });
-$("#quickItems").addEventListener("click", e=>{ const b=e.target.closest("[data-quick]"); if(!b) return; const q=quickItems()[+b.dataset.quick]; addCustom(q.name, q.price); });
-$("#addCustom").onclick = ()=>{ addCustom($("#customName").value.trim(), parseFloat($("#customPrice").value)); $("#customName").value=""; $("#customPrice").value=""; };
+$("#libGrid").addEventListener("click", e=>{
+  const del = e.target.closest("[data-libdel]");
+  if(del && libEditing){ library().splice(+del.dataset.libdel,1); save(LS.settings,S); renderLibrary(); return; }
+  const t = e.target.closest("[data-lib]"); if(!t || libEditing) return;
+  const x = library()[+t.dataset.lib]; addCustom(x.name, x.price);
+});
+$("#libEdit").onclick = ()=>{ libEditing = !libEditing; renderLibrary(); };
+document.querySelector(".subtabs").addEventListener("click", e=>{ const b=e.target.closest("[data-sub]"); if(b) showSub(b.dataset.sub); });
+$("#addCustom").onclick = ()=>{
+  const name = $("#customName").value.trim(), price = parseFloat($("#customPrice").value);
+  if(!name || !(price>=0)) return toast("Need a name and price");
+  addCustom(name, price);
+  if($("#customSave").checked){ library().push({name, price:r2(price)}); save(LS.settings,S); renderLibrary(); }
+  $("#customName").value=""; $("#customPrice").value=""; $("#customSave").checked=false;
+};
 $("#cartList").addEventListener("click", e=>{
   const inc = e.target.closest("[data-inc]"), dec = e.target.closest("[data-dec]");
   if(inc){ const l = cart.lines[+inc.dataset.inc]; if(l.qty < l.max) l.qty++; else toast("No more in stock"); persistCart(); }
@@ -894,7 +942,7 @@ function confirmInline(sel){
 }
 
 /* ---------- boot ---------- */
-fillSettings(); refreshPills(); renderGames(); renderResults(); renderQuick(); renderCart(); renderSales();
+fillSettings(); refreshPills(); renderGames(); renderResults(); renderLibrary(); renderCart(); renderSales();
 const at = load(LS.invAt, 0);
 if(at) $("#invStatus").textContent = `${INV.length} stock lines cached from ${new Date(at).toLocaleString()}.`;
 syncQueue();
